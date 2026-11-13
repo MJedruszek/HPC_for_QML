@@ -1,0 +1,12 @@
+name: dataset_env
+channels:
+  - pytorch
+  - conda-forge
+  - defaults
+dependencies:
+  - python=3.10
+  - pytorch
+  - matplotlib
+  - seaborn
+  - pandas
+  - scikit-learn
