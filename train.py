@@ -6,6 +6,7 @@ import time
 import numpy as np
 import pandas as pd
 from sklearn.model_selection import train_test_split
+import time
 
 from src.backend import draw_backend, get_backend
 from src.circuit import build_circuit
@@ -19,7 +20,7 @@ from src.optimizer import (
 from src.utils import load_dataset
 
 
-def train(
+def train_base(
     dataset_name: str = "iris",
     target_classes: list = ["0", "1"],
     target_features: list =  [0, 1, 2], # [1, 2, 3, 4],
@@ -124,13 +125,10 @@ def train(
         "training_time_sec": training_time,
         "val_loss": final_val_loss,
         "val_acc": final_val_acc,
-        "weights_path": weights_path,
-        "history_path": history_path,
-        "plot_path": plot_path,
     }
 
 
-def benchmark(
+def benchmark_base(
     datasets: list = ["cornus4f"],
     target_features: list =  [0, 1, 2, 3],
     backend_types: list = ["sampler", "FakeOdra", "FakeGarnet"],
@@ -153,7 +151,7 @@ def benchmark(
     )
 
     print(
-        f"\n🚀 Uruchamianie benchmarku: łącznie {total_runs} kombinacji"
+        f"\nUruchamianie benchmarku: łącznie {total_runs} kombinacji"
         " eksperymentów...\n"
     )
 
@@ -163,15 +161,17 @@ def benchmark(
     if os.path.exists(csv_path):
         os.remove(csv_path)
     run_idx = 1
+
+    
     for ds, b_type, ans, l, opt, sd in itertools.product(
         datasets, backend_types, ansatze, layers_list, optimizers, seeds
     ):
+        
         print(
             f"--- Run [{run_idx}/{total_runs}]: DS={ds} | Backend={b_type} |"
             f" Ansatz={ans} | L={l} | Opt={opt} | Seed={sd} ---"
         )
-
-        res = train(
+        res = train_base(
             dataset_name=ds,
             target_features=target_features,
             backend_type=b_type,
@@ -197,24 +197,24 @@ def benchmark(
             f" {res['val_loss']:.4f} | Val Acc = {res['val_acc'] * 100:.2f}%\n"
         )
         run_idx += 1
-
+    #koniec - po zakończeniu pętli, dodać czas do rezultatów
     df = pd.DataFrame(results)
     csv_path = os.path.join(out_dir, "benchmark_backends_results.csv")
     df.to_csv(csv_path, index=False)
-    print(f"✅ BENCHMARK ZAKOŃCZONY! Raport zapisano w: {csv_path}\n")
+    print(f"BENCHMARK ZAKOŃCZONY! Raport zapisano w: {csv_path}\n")
     return pd.DataFrame(results)
 
 
 if __name__ == "__main__":
-    df_report = benchmark(
-        datasets=["speech_ae_3f"],
+    df_report = benchmark_base(
+        datasets=["medium_20.csv"],
         target_features =  [0, 1, 2],
-        backend_types=["sampler"],
+        backend_types=["FakeOdra", "FakeOdra_gpu"],
         ansatze=["spider"],
-        layers_list=[10],
+        layers_list=[10, 20],
         optimizers=["adam"],
         seeds=[42],
-        max_iters=100,
+        max_iters=3,
         batch_size=8,
-        out_dir = "out_speech_ae"
+        out_dir = "out_backends"
     )

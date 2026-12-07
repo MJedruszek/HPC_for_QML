@@ -33,6 +33,29 @@ def get_backend(backend_type="FakeOdra"):
         )
         return noisy_sampler, "sampler"
 
+    #sending the simulations to gpu (hopefully)
+    elif backend_type == "FakeOdra_gpu":
+        noise_model = NoiseModel()
+        noise_model.add_all_qubit_quantum_error(
+            depolarizing_error(0.02, 2), ["cx"]
+        )
+        noise_model.add_all_qubit_quantum_error(
+            depolarizing_error(0.002, 1), ["h", "rx", "ry", "rz"]
+        )
+        coupling_map = CouplingMap([[0, 2], [1, 2], [2, 3], [2, 4]])
+        noisy_sampler = SamplerV2(
+            options=dict(
+                backend_options=dict(
+                    noise_model=noise_model, coupling_map=coupling_map,
+                    device="GPU",
+                    precision="single",
+                    cuStateVec_enable=True,
+                    batched_shots_gpu=True,
+                )
+            )
+        )
+        return noisy_sampler, "sampler"
+
     elif backend_type == "FakeGarnet":
         noise_model = NoiseModel()
         noise_model.add_all_qubit_quantum_error(
