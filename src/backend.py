@@ -12,6 +12,28 @@ from rustworkx.visualization import mpl_draw
 from rustworkx import spring_layout
 
 def get_backend(backend_type="FakeOdra"):
+    if backend_type.endswith("_pl"):
+        base_name = backend_type[:-3]  # e.g. "FakeOdra_pl" -> "FakeOdra"
+        sampler_obj, _ = get_backend(base_name)
+
+        # Extract noise_model and coupling_map already configured on SamplerV2
+        backend_opts = getattr(sampler_obj.options, "backend_options", {})
+        noise_model = backend_opts.get("noise_model")
+        coupling_map = backend_opts.get("coupling_map")
+
+        # Fallback if stored on the underlying AerSimulator
+        if noise_model is None and hasattr(sampler_obj, "_backend"):
+            noise_model = getattr(sampler_obj._backend.options, "noise_model", None)
+        if coupling_map is None and hasattr(sampler_obj, "_backend"):
+            coupling_map = getattr(sampler_obj._backend, "coupling_map", None)
+
+        backend_obj = {
+            "engine": "pennylane",
+            "noise_model": noise_model,
+            "coupling_map": coupling_map,
+        }
+        return backend_obj, "pennylane"
+
     if backend_type == "sampler":
         return SamplerV2(), "sampler"
 

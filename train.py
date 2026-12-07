@@ -125,6 +125,7 @@ def train_base(
         "training_time_sec": training_time,
         "val_loss": final_val_loss,
         "val_acc": final_val_acc,
+        "max_iters": max_iters,
     }
 
 
@@ -137,7 +138,7 @@ def benchmark_base(
     optimizers: list = ["adam"],
     seeds: list = [42],
     out_dir: str = "out",
-    max_iters: int = 40,
+    max_iters: list = [40],
     batch_size: int = 8,
 ):
     results = []
@@ -148,6 +149,7 @@ def benchmark_base(
         * len(layers_list)
         * len(optimizers)
         * len(seeds)
+        * len(max_iters)
     )
 
     print(
@@ -163,13 +165,13 @@ def benchmark_base(
     run_idx = 1
 
     
-    for ds, b_type, ans, l, opt, sd in itertools.product(
-        datasets, backend_types, ansatze, layers_list, optimizers, seeds
+    for ds, b_type, ans, l, opt, sd, iters in itertools.product(
+        datasets, backend_types, ansatze, layers_list, optimizers, seeds, max_iters
     ):
         
         print(
             f"--- Run [{run_idx}/{total_runs}]: DS={ds} | Backend={b_type} |"
-            f" Ansatz={ans} | L={l} | Opt={opt} | Seed={sd} ---"
+            f" Ansatz={ans} | L={l} | Opt={opt} | Seed={sd} | Iters={iters} ---"
         )
         res = train_base(
             dataset_name=ds,
@@ -181,7 +183,7 @@ def benchmark_base(
             seed=sd,
             out_dir=out_dir,
             verbose=True,
-            max_iters=max_iters,
+            max_iters=iters,
             batch_size=batch_size,
         )
         results.append(res)
@@ -209,12 +211,12 @@ if __name__ == "__main__":
     df_report = benchmark_base(
         datasets=["medium_20.csv"],
         target_features =  [0, 1, 2],
-        backend_types=["FakeOdra", "FakeOdra_gpu"],
+        backend_types=["FakeOdra_gpu_pl", "FakeOdra_pl", "FakeOdra_gpu", "FakeOdra"],
         ansatze=["spider"],
         layers_list=[10, 20],
         optimizers=["adam"],
         seeds=[42],
-        max_iters=3,
+        max_iters=[5, 20],
         batch_size=8,
-        out_dir = "out_backends"
+        out_dir = "out_tests"
     )

@@ -3,7 +3,6 @@ import matplotlib.pyplot as plt
 import numpy as np
 from src.quantum import quantum_multi_job
 
-
 def interpret_counts_as_class_probabilities(
     counts, num_classes=2, assignment_mode="block"
 ):

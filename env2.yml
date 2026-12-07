@@ -18,3 +18,6 @@ dependencies:
       - qiskit==1.2.4
       - qiskit-aer-gpu
       - dotenv==0.9.9
+      - pennylane>=0.40,<0.43
+      - pennylane-qiskit>=0.40,<0.43 --no-deps
+      - jax[cuda12]==0.4.38
