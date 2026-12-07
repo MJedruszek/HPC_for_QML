@@ -1,5 +1,9 @@
 import itertools
 import os
+# Set BEFORE importing numpy, jax, or qiskit_aer
+os.environ["OMP_NUM_THREADS"] = "1"
+os.environ["OPENBLAS_NUM_THREADS"] = "1"
+os.environ["MKL_NUM_THREADS"] = "1"
 from datetime import datetime
 from typing import Dict, List, Optional, Union
 import time
@@ -35,6 +39,7 @@ def train_base(
     batch_size: int = 8,
     out_dir: str = "out",
     verbose: bool = True,
+    num_workers: int = 1,
 ) -> dict:
 
     os.makedirs(out_dir, exist_ok=True)
@@ -81,6 +86,7 @@ def train_base(
         backend=backend_obj,
         backend_mode=backend_mode,
         verbose=verbose,
+        num_workers=num_workers,
     )
     training_time = time.time() - start_time
     # 5. Ewaluacja walidacyjna
@@ -99,7 +105,7 @@ def train_base(
     final_val_loss = compute_loss(y_val, val_probs)
 
     # 6. Zapis plików (.npz, .csv, .png)
-    base_name = f"{timestamp}_{dataset_name}_{backend_type}_{optimizer_type}_{ansatz_type}_{reps}l_s{seed}"
+    base_name = f"{timestamp}_{dataset_name}_{backend_type}_{optimizer_type}_{ansatz_type}_{reps}l_s{seed}_it{max_iters}_work{num_workers}"
 
     weights_path = os.path.join(out_dir, f"weights_{base_name}.npz")
     np.savez(weights_path, best_weights=best_w, final_weights=final_w)
@@ -126,6 +132,7 @@ def train_base(
         "val_loss": final_val_loss,
         "val_acc": final_val_acc,
         "max_iters": max_iters,
+        "num_workers": num_workers,
     }
 
 
@@ -140,6 +147,7 @@ def benchmark_base(
     out_dir: str = "out",
     max_iters: list = [40],
     batch_size: int = 8,
+    num_workers: list = [1],
 ):
     results = []
     total_runs = (
@@ -150,6 +158,7 @@ def benchmark_base(
         * len(optimizers)
         * len(seeds)
         * len(max_iters)
+        * len(num_workers)
     )
 
     print(
@@ -165,13 +174,13 @@ def benchmark_base(
     run_idx = 1
 
     
-    for ds, b_type, ans, l, opt, sd, iters in itertools.product(
-        datasets, backend_types, ansatze, layers_list, optimizers, seeds, max_iters
+    for ds, b_type, ans, l, opt, sd, iters, workers in itertools.product(
+        datasets, backend_types, ansatze, layers_list, optimizers, seeds, max_iters, num_workers
     ):
         
         print(
             f"--- Run [{run_idx}/{total_runs}]: DS={ds} | Backend={b_type} |"
-            f" Ansatz={ans} | L={l} | Opt={opt} | Seed={sd} | Iters={iters} ---"
+            f" Ansatz={ans} | L={l} | Opt={opt} | Seed={sd} | Iters={iters} | Workers={workers} ---"
         )
         res = train_base(
             dataset_name=ds,
@@ -185,6 +194,7 @@ def benchmark_base(
             verbose=True,
             max_iters=iters,
             batch_size=batch_size,
+            num_workers=workers,
         )
         results.append(res)
         # Zapis pojedynczego wyniku na bieżąco do pliku CSV
@@ -211,12 +221,13 @@ if __name__ == "__main__":
     df_report = benchmark_base(
         datasets=["medium_20.csv"],
         target_features =  [0, 1, 2],
-        backend_types=["FakeOdra_gpu_pl", "FakeOdra_pl", "FakeOdra_gpu", "FakeOdra"],
+        backend_types=["FakeOdra_gpu_pl", "FakeOdra_pl", "FakeOdra_gpu"],
         ansatze=["spider"],
         layers_list=[10, 20],
         optimizers=["adam"],
         seeds=[42],
         max_iters=[5, 20],
         batch_size=8,
-        out_dir = "out_tests"
+        out_dir = "out_tests",
+        num_workers = [1, 2],
     )

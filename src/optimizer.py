@@ -2,6 +2,64 @@ import os
 import matplotlib.pyplot as plt
 import numpy as np
 from src.quantum import quantum_multi_job
+from concurrent.futures import ThreadPoolExecutor
+
+#for paralelism on HPC
+
+def _is_single_gpu_backend(backend, backend_mode):
+    if backend_mode == "pennylane":
+        import jax
+        return jax.default_backend() == "gpu" and jax.device_count() == 1
+    if backend is not None and hasattr(backend, "options"):
+        opts = getattr(backend.options, "backend_options", {})
+        return str(opts.get("device", "")).upper() == "GPU"
+    return False
+
+
+def _compute_batch_chunk_grad(
+    full_circuit,
+    X_chunk,
+    y_chunk,
+    theta,
+    backend,
+    backend_mode,
+    num_classes,
+    delta,
+    shots,
+    assignment_mode,
+):
+    num_params = len(theta)
+    param_sets = []
+
+    for x_k in X_chunk:
+        for j in range(num_params):
+            theta_plus = theta.copy()
+            theta_minus = theta.copy()
+            theta_plus[j] += delta
+            theta_minus[j] -= delta
+            param_sets.append(np.concatenate([x_k, theta_plus]))
+            param_sets.append(np.concatenate([x_k, theta_minus]))
+
+    counts_list = quantum_multi_job(
+        param_sets, full_circuit, backend, mode=backend_mode, shots=shots
+    )
+
+    grad_sum = np.zeros(num_params)
+    idx = 0
+    for y_k in y_chunk:
+        for j in range(num_params):
+            probs_plus = interpret_counts_as_class_probabilities(
+                counts_list[idx], num_classes, assignment_mode
+            )
+            probs_minus = interpret_counts_as_class_probabilities(
+                counts_list[idx + 1], num_classes, assignment_mode
+            )
+            loss_plus = compute_loss(y_k, probs_plus)
+            loss_minus = compute_loss(y_k, probs_minus)
+            grad_sum[j] += (loss_plus - loss_minus) / (2 * delta)
+            idx += 2
+
+    return grad_sum
 
 def interpret_counts_as_class_probabilities(
     counts, num_classes=2, assignment_mode="block"
@@ -91,6 +149,56 @@ def predict_circuit(
     return np.array(probs)
 
 
+# def compute_gradient(
+#     full_circuit,
+#     X_batch,
+#     y_batch,
+#     theta,
+#     backend,
+#     backend_mode,
+#     num_classes=2,
+#     delta=1e-2,
+#     shots=1024,
+#     assignment_mode="block",
+# ):
+#     num_params = len(theta)
+#     param_sets = []
+
+#     # Przygotowanie zestawów parametrów dla całej paczki batch
+#     for x_k in X_batch:
+#         for j in range(num_params):
+#             theta_plus = theta.copy()
+#             theta_minus = theta.copy()
+#             theta_plus[j] += delta
+#             theta_minus[j] -= delta
+#             param_sets.append(np.concatenate([x_k, theta_plus]))
+#             param_sets.append(np.concatenate([x_k, theta_minus]))
+
+#     counts_list = quantum_multi_job(
+#         param_sets, full_circuit, backend, mode=backend_mode, shots=shots
+#     )
+
+#     grad = np.zeros(num_params)
+#     batch_size = len(X_batch)
+
+#     idx = 0
+#     for k, y_k in enumerate(y_batch):
+#         for j in range(num_params):
+#             probs_plus = interpret_counts_as_class_probabilities(
+#                 counts_list[idx], num_classes, assignment_mode
+#             )
+#             probs_minus = interpret_counts_as_class_probabilities(
+#                 counts_list[idx + 1], num_classes, assignment_mode
+#             )
+
+#             loss_plus = compute_loss(y_k, probs_plus)
+#             loss_minus = compute_loss(y_k, probs_minus)
+
+#             grad[j] += (loss_plus - loss_minus) / (2 * delta)
+#             idx += 2
+
+#     return grad / batch_size
+
 def compute_gradient(
     full_circuit,
     X_batch,
@@ -102,44 +210,52 @@ def compute_gradient(
     delta=1e-2,
     shots=1024,
     assignment_mode="block",
+    num_workers=1,
 ):
-    num_params = len(theta)
-    param_sets = []
-
-    # Przygotowanie zestawów parametrów dla całej paczki batch
-    for x_k in X_batch:
-        for j in range(num_params):
-            theta_plus = theta.copy()
-            theta_minus = theta.copy()
-            theta_plus[j] += delta
-            theta_minus[j] -= delta
-            param_sets.append(np.concatenate([x_k, theta_plus]))
-            param_sets.append(np.concatenate([x_k, theta_minus]))
-
-    counts_list = quantum_multi_job(
-        param_sets, full_circuit, backend, mode=backend_mode, shots=shots
-    )
-
-    grad = np.zeros(num_params)
     batch_size = len(X_batch)
+    effective_workers = min(max(1, num_workers), batch_size)
 
-    idx = 0
-    for k, y_k in enumerate(y_batch):
-        for j in range(num_params):
-            probs_plus = interpret_counts_as_class_probabilities(
-                counts_list[idx], num_classes, assignment_mode
+    # Single-worker or single-GPU path: keep one fused simulation batch
+    if effective_workers == 1 or _is_single_gpu_backend(backend, backend_mode):
+        grad_sum = _compute_batch_chunk_grad(
+            full_circuit,
+            X_batch,
+            y_batch,
+            theta,
+            backend,
+            backend_mode,
+            num_classes,
+            delta,
+            shots,
+            assignment_mode,
+        )
+        return grad_sum / batch_size
+
+    # Multi-worker CPU path: shard X_batch across CPU threads in parallel
+    X_chunks = np.array_split(X_batch, effective_workers)
+    y_chunks = np.array_split(y_batch, effective_workers)
+
+    with ThreadPoolExecutor(max_workers=effective_workers) as pool:
+        futures = [
+            pool.submit(
+                _compute_batch_chunk_grad,
+                full_circuit,
+                x_c,
+                y_c,
+                theta,
+                backend,
+                backend_mode,
+                num_classes,
+                delta,
+                shots,
+                assignment_mode,
             )
-            probs_minus = interpret_counts_as_class_probabilities(
-                counts_list[idx + 1], num_classes, assignment_mode
-            )
+            for x_c, y_c in zip(X_chunks, y_chunks)
+            if len(x_c) > 0
+        ]
+        total_grad = sum(f.result() for f in futures)
 
-            loss_plus = compute_loss(y_k, probs_plus)
-            loss_minus = compute_loss(y_k, probs_minus)
-
-            grad[j] += (loss_plus - loss_minus) / (2 * delta)
-            idx += 2
-
-    return grad / batch_size
+    return total_grad / batch_size
 
 
 def optimize_circuit(
@@ -160,6 +276,7 @@ def optimize_circuit(
     backend_mode="sampler",
     verbose=True,
     assignment_mode="block",
+    num_workers=1,
     **kwargs,
 ):
     if seed is not None:
@@ -200,6 +317,7 @@ def optimize_circuit(
             num_classes=num_classes,
             shots=shots,
             assignment_mode=assignment_mode,
+            num_workers=num_workers,
         )
 
         # Aktualizacja wag
