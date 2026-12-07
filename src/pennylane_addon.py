@@ -181,20 +181,37 @@ def _get_pl_noisy_executor(full_circuit, noise_model, coupling_map):
         return probs
 
     jit_probs_fn = jax.jit(batched_noisy_probs)
+    gpu_devices = [d for d in jax.local_devices() if d.platform == "gpu"]
+    pmap_probs_fn = (
+        jax.pmap(batched_noisy_probs, devices=gpu_devices)
+        if len(gpu_devices) > 1
+        else None
+    )
     bitstrings = [format(i, f"0{n_clbits}b") for i in range(2**n_clbits)]
 
-    _PL_CACHE[cache_key] = (jit_probs_fn, bitstrings)
+    _PL_CACHE[cache_key] = (jit_probs_fn, pmap_probs_fn, len(gpu_devices), bitstrings)
     return _PL_CACHE[cache_key]
 
 
 def pennylane_multi_job(param_sets, full_circuit, backend_obj, shots=1024, seed=None):
-    jit_probs_fn, bitstrings = _get_pl_noisy_executor(
+    jit_probs_fn, pmap_probs_fn, n_gpus, bitstrings = _get_pl_noisy_executor(
         full_circuit,
         backend_obj["noise_model"],
         backend_obj["coupling_map"],
     )
 
-    probs_batch = np.asarray(jit_probs_fn(jnp.asarray(param_sets, dtype=jnp.float64)))
+    params_arr = jnp.asarray(param_sets, dtype=jnp.float64)
+
+    if pmap_probs_fn is not None and len(params_arr) >= n_gpus:
+        n = len(params_arr)
+        pad = (-n) % n_gpus
+        if pad:
+            params_arr = jnp.pad(params_arr, ((0, pad), (0, 0)))
+        sharded = params_arr.reshape((n_gpus, -1, params_arr.shape[-1]))
+        probs_batch = np.asarray(pmap_probs_fn(sharded).reshape((-1, len(bitstrings)))[:n])
+    else:
+        probs_batch = np.asarray(jit_probs_fn(params_arr))
+
     probs_batch = np.clip(probs_batch, 0.0, 1.0)
     probs_batch /= probs_batch.sum(axis=1, keepdims=True)
 

@@ -221,7 +221,7 @@ if __name__ == "__main__":
     df_report = benchmark_base(
         datasets=["medium_20.csv"],
         target_features =  [0, 1, 2],
-        backend_types=["FakeOdra_gpu_pl", "FakeOdra_pl", "FakeOdra_gpu"],
+        backend_types=["FakeOdra_gpu_pl", "FakeOdra_pl"],
         ansatze=["spider"],
         layers_list=[10, 20],
         optimizers=["adam"],

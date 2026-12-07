@@ -6,10 +6,10 @@ from concurrent.futures import ThreadPoolExecutor
 
 #for paralelism on HPC
 
-def _is_single_gpu_backend(backend, backend_mode):
+def _is_gpu_backend(backend, backend_mode):
     if backend_mode == "pennylane":
         import jax
-        return jax.default_backend() == "gpu" and jax.device_count() == 1
+        return jax.default_backend() == "gpu"
     if backend is not None and hasattr(backend, "options"):
         opts = getattr(backend.options, "backend_options", {})
         return str(opts.get("device", "")).upper() == "GPU"
@@ -216,7 +216,7 @@ def compute_gradient(
     effective_workers = min(max(1, num_workers), batch_size)
 
     # Single-worker or single-GPU path: keep one fused simulation batch
-    if effective_workers == 1 or _is_single_gpu_backend(backend, backend_mode):
+    if effective_workers == 1 or _is_gpu_backend(backend, backend_mode):
         grad_sum = _compute_batch_chunk_grad(
             full_circuit,
             X_batch,
