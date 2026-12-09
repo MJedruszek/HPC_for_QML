@@ -3,6 +3,8 @@ import matplotlib.pyplot as plt
 import numpy as np
 from src.quantum import quantum_multi_job
 from concurrent.futures import ThreadPoolExecutor
+import time
+
 
 #for paralelism on HPC
 
@@ -299,13 +301,11 @@ def optimize_circuit(
     m = np.zeros_like(theta)
     v = np.zeros_like(theta)
     beta1, beta2, eps_adam = 0.9, 0.999, 1e-8
-
     for it in range(1, max_iters + 1):
         indices = np.random.choice(
             len(X_train), size=min(batch_size, len(X_train)), replace=False
         )
         X_batch, y_batch = X_train[indices], y_train[indices]
-
         # Obliczenie gradientu
         grad = compute_gradient(
             full_circuit,
@@ -319,6 +319,7 @@ def optimize_circuit(
             assignment_mode=assignment_mode,
             num_workers=num_workers,
         )
+        print(it)
 
         # Aktualizacja wag
         if opt_type == "sgd":
@@ -384,7 +385,7 @@ def optimize_circuit(
             if has_val:
                 msg += f" | Val Loss: {val_l:.4f} | Val Acc: {val_a:.4f}"
             print(msg)
-
+    
     return theta, best_weights, history
 
 

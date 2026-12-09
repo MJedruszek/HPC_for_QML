@@ -4,6 +4,7 @@ import numpy as np
 import pennylane as qml
 from qiskit import transpile
 from qiskit.circuit import Parameter, ParameterVector
+from qiskit.quantum_info import Statevector
 from qiskit.transpiler import CouplingMap
 
 jax.config.update("jax_enable_x64", True)
@@ -11,8 +12,11 @@ jax.config.update("jax_enable_x64", True)
 _PL_CACHE = {}
 
 
-def _sanitize_and_spec_parameters(qc):
-    """Rename invalid Python identifiers (like '$\\theta$') and map [x, theta] slices."""
+def _sanitize_and_spec_parameters(qc, orig_params):
+    """Rename invalid Python identifiers (like '$\\theta$') and map each parameter
+    to its exact index in list(full_circuit.parameters)."""
+    orig_index = {p: idx for idx, p in enumerate(orig_params)}
+
     seen = []
     seen_ids = set()
     used_names = set()
@@ -51,7 +55,10 @@ def _sanitize_and_spec_parameters(qc):
                         for old_el, new_el in zip(sp.vector, new_vec):
                             rename_map[old_el] = new_el
 
-                    seen.append((safe_name, len(sp.vector), True))
+                    idx_arr = np.array(
+                        [orig_index[el] for el in sp.vector], dtype=np.int32
+                    )
+                    seen.append((safe_name, idx_arr, True))
                 else:
                     key = id(sp)
                     if key in seen_ids:
@@ -72,25 +79,21 @@ def _sanitize_and_spec_parameters(qc):
                     if safe_name != orig_name:
                         rename_map[sp] = Parameter(safe_name)
 
-                    seen.append((safe_name, 1, False))
+                    idx_arr = np.array([orig_index[sp]], dtype=np.int32)
+                    seen.append((safe_name, idx_arr, False))
 
     sanitized_qc = (
         qc.assign_parameters(rename_map, inplace=False) if rename_map else qc
     )
-
-    specs = []
-    offset = 0
-    for name, size, is_vector in seen:
-        specs.append((name, offset, offset + size, is_vector))
-        offset += size
-
-    return sanitized_qc, specs
+    return sanitized_qc, seen
 
 
 def _get_pl_noisy_executor(full_circuit, noise_model, coupling_map):
     cache_key = (id(full_circuit), id(noise_model), id(coupling_map))
     if cache_key in _PL_CACHE:
         return _PL_CACHE[cache_key]
+
+    orig_params = list(full_circuit.parameters)
 
     # 1. Normalize and reduce coupling_map to active circuit qubits
     effective_cm = None
@@ -128,7 +131,7 @@ def _get_pl_noisy_executor(full_circuit, noise_model, coupling_map):
             meas_map[c_idx] = q_idx
 
     clean_qc = transpiled_qc.remove_final_measurements(inplace=False)
-    sanitized_qc, param_specs = _sanitize_and_spec_parameters(clean_qc)
+    sanitized_qc, param_specs = _sanitize_and_spec_parameters(clean_qc, orig_params)
 
     n_qubits = sanitized_qc.num_qubits
     n_clbits = len(meas_map)
@@ -153,11 +156,33 @@ def _get_pl_noisy_executor(full_circuit, noise_model, coupling_map):
     @qml.qnode(dev, interface="jax")
     def base_qnode(p_vec):
         param_kwargs = {
-            name: (p_vec[start:end] if is_vector else p_vec[start])
-            for name, start, end, is_vector in param_specs
+            name: (p_vec[idx_arr] if is_vector else p_vec[int(idx_arr[0])])
+            for name, idx_arr, is_vector in param_specs
         }
         pl_qfunc(**param_kwargs)
         return qml.probs(wires=meas_wires)
+
+    # One-time verification that parameter binding & bitstring order match Qiskit
+    test_vec = np.linspace(0.15, 1.35, len(orig_params), dtype=np.float64)
+    bound_test = clean_qc.assign_parameters(
+        {p: float(v) for p, v in zip(orig_params, test_vec)}, inplace=False
+    )
+    sv_probs = Statevector.from_instruction(bound_test).probabilities(
+        qargs=meas_wires[::-1]
+    )
+    pl_test_probs = np.asarray(
+        jax.jit(base_qnode)(jnp.asarray(test_vec, dtype=jnp.float64))
+    )
+    if not np.allclose(sv_probs, pl_test_probs, atol=1e-5):
+        raise RuntimeError(
+            f"Qiskit vs PennyLane probability mismatch: "
+            f"max diff = {np.max(np.abs(sv_probs - pl_test_probs)):.3e}"
+        )
+    if not np.allclose(sv_probs, pl_test_probs, atol=1e-5):
+        raise RuntimeError(
+            f"Qiskit vs PennyLane probability mismatch: "
+            f"max diff = {np.max(np.abs(sv_probs - pl_test_probs)):.3e}"
+        )
 
     qnode = (
         qml.add_noise(base_qnode, qml.from_qiskit_noise(noise_model))
@@ -165,7 +190,7 @@ def _get_pl_noisy_executor(full_circuit, noise_model, coupling_map):
         else base_qnode
     )
 
-    # 5. Vectorize across all parameter sets and compile for GPU
+    # 5. Vectorize across all parameter sets and compile for single or multi-GPU
     def batched_noisy_probs(param_batch):
         probs = jax.vmap(qnode)(param_batch)
         if readout_matrices:
@@ -208,7 +233,9 @@ def pennylane_multi_job(param_sets, full_circuit, backend_obj, shots=1024, seed=
         if pad:
             params_arr = jnp.pad(params_arr, ((0, pad), (0, 0)))
         sharded = params_arr.reshape((n_gpus, -1, params_arr.shape[-1]))
-        probs_batch = np.asarray(pmap_probs_fn(sharded).reshape((-1, len(bitstrings)))[:n])
+        probs_batch = np.asarray(
+            pmap_probs_fn(sharded).reshape((-1, len(bitstrings)))[:n]
+        )
     else:
         probs_batch = np.asarray(jit_probs_fn(params_arr))
 

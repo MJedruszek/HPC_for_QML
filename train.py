@@ -49,10 +49,10 @@ def train_base(
     backend_obj, backend_mode = get_backend(backend_type)
 
     # Opcjonalnie wyrysowanie mapy połączeń
-    try:
-        draw_backend(backend_obj, out_dir)
-    except Exception:
-        pass
+    # try:
+    #     draw_backend(backend_obj, out_dir)
+    # except Exception:
+    #     pass
 
     # 2. Wczytanie danych i podział
     X, y = load_dataset(dataset_name, target_classes, target_features)
@@ -174,8 +174,8 @@ def benchmark_base(
     run_idx = 1
 
     
-    for ds, b_type, ans, l, opt, sd, iters, workers in itertools.product(
-        datasets, backend_types, ansatze, layers_list, optimizers, seeds, max_iters, num_workers
+    for iters, ds, b_type, ans, l, opt, sd,  workers in itertools.product(
+        max_iters, datasets, backend_types, ansatze, layers_list, optimizers, seeds, num_workers
     ):
         
         print(
@@ -218,16 +218,30 @@ def benchmark_base(
 
 
 if __name__ == "__main__":
+    # df_report = benchmark_base(
+    #     datasets=["iris"],
+    #     target_features =  [0, 1, 2, 3],
+    #     backend_types=["FakeOdra", "FakeOdra_gpu", "FakeOdra_pl"],
+    #     ansatze=["spider"],
+    #     layers_list=[10, 15, 20],
+    #     optimizers=["adam"],
+    #     seeds=[42],
+    #     max_iters=[5, 50, 100],
+    #     batch_size=8,
+    #     out_dir = "out_gpu_tests",
+    #     num_workers = [1],
+    # )
+
     df_report = benchmark_base(
-        datasets=["medium_20.csv"],
-        target_features =  [0, 1, 2],
-        backend_types=["FakeOdra_gpu_pl", "FakeOdra_pl"],
+        datasets=["easy_10"],
+        target_features =  [0, 1, 2, 3, 4, 5],
+        backend_types=["FakeGarnet_pl"],
         ansatze=["spider"],
-        layers_list=[10, 20],
+        layers_list=[20],
         optimizers=["adam"],
         seeds=[42],
-        max_iters=[5, 20],
+        max_iters=[100],
         batch_size=8,
-        out_dir = "out_tests",
-        num_workers = [1, 2],
+        out_dir = "out_gpu_tests_new",
+        num_workers = [1],
     )
