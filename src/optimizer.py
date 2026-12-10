@@ -9,6 +9,8 @@ import time
 #for paralelism on HPC
 
 def _is_gpu_backend(backend, backend_mode):
+    if backend_mode == "cudaq":
+        return True
     if backend_mode == "pennylane":
         import jax
         return jax.default_backend() == "gpu"
@@ -307,6 +309,7 @@ def optimize_circuit(
         )
         X_batch, y_batch = X_train[indices], y_train[indices]
         # Obliczenie gradientu
+
         grad = compute_gradient(
             full_circuit,
             X_batch,
@@ -319,7 +322,7 @@ def optimize_circuit(
             assignment_mode=assignment_mode,
             num_workers=num_workers,
         )
-        print(it)
+        # print(it)
 
         # Aktualizacja wag
         if opt_type == "sgd":

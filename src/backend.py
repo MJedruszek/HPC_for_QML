@@ -13,6 +13,7 @@ from rustworkx.visualization import mpl_draw
 from rustworkx import spring_layout
 
 def get_backend(backend_type="FakeOdra"):
+    #GPU stuff
     if backend_type.endswith("_pl"):
         base_name = backend_type[:-3]  # e.g. "FakeOdra_pl" -> "FakeOdra"
         sampler_obj, _ = get_backend(base_name)
@@ -35,7 +36,48 @@ def get_backend(backend_type="FakeOdra"):
         }
         return backend_obj, "pennylane"
 
-    if backend_type == "sampler":
+    elif backend_type.endswith("_cudaq"):
+        base_name = backend_type[:-6]  # e.g. "FakeOdra_cudaq" -> "FakeOdra"
+        sampler_obj, _ = get_backend(base_name)
+
+        backend_opts = getattr(sampler_obj.options, "backend_options", {})
+        noise_model = backend_opts.get("noise_model")
+        coupling_map = backend_opts.get("coupling_map")
+
+        if noise_model is None and hasattr(sampler_obj, "_backend"):
+            noise_model = getattr(sampler_obj._backend.options, "noise_model", None)
+        if coupling_map is None and hasattr(sampler_obj, "_backend"):
+            coupling_map = getattr(sampler_obj._backend, "coupling_map", None)
+
+        return {
+            "engine": "cudaq",
+            "noise_model": noise_model,
+            "coupling_map": coupling_map,
+        }, "cudaq"
+
+    if backend_type == "FakeOdra_gpu":
+            noise_model = NoiseModel()
+            noise_model.add_all_qubit_quantum_error(
+                depolarizing_error(0.02, 2), ["cx"]
+            )
+            noise_model.add_all_qubit_quantum_error(
+                depolarizing_error(0.002, 1), ["h", "rx", "ry", "rz"]
+            )
+            coupling_map = CouplingMap([[0, 2], [1, 2], [2, 3], [2, 4]])
+            noisy_sampler = SamplerV2(
+                options=dict(
+                    backend_options=dict(
+                        noise_model=noise_model, coupling_map=coupling_map,
+                        device="GPU",
+                        precision="single",
+                        cuStateVec_enable=True,
+                        batched_shots_gpu=True,
+                    )
+                )
+            )
+            return noisy_sampler, "sampler"
+    #classic stuff
+    elif backend_type == "sampler":
         return SamplerV2(), "sampler"
 
     elif backend_type == "FakeOdra":
@@ -56,28 +98,7 @@ def get_backend(backend_type="FakeOdra"):
         )
         return noisy_sampler, "sampler"
 
-    #sending the simulations to gpu (hopefully)
-    elif backend_type == "FakeOdra_gpu":
-        noise_model = NoiseModel()
-        noise_model.add_all_qubit_quantum_error(
-            depolarizing_error(0.02, 2), ["cx"]
-        )
-        noise_model.add_all_qubit_quantum_error(
-            depolarizing_error(0.002, 1), ["h", "rx", "ry", "rz"]
-        )
-        coupling_map = CouplingMap([[0, 2], [1, 2], [2, 3], [2, 4]])
-        noisy_sampler = SamplerV2(
-            options=dict(
-                backend_options=dict(
-                    noise_model=noise_model, coupling_map=coupling_map,
-                    device="GPU",
-                    precision="single",
-                    cuStateVec_enable=True,
-                    batched_shots_gpu=True,
-                )
-            )
-        )
-        return noisy_sampler, "sampler"
+    
 
     elif backend_type == "FakeGarnet":
         noise_model = NoiseModel()

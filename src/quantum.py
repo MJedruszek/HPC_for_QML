@@ -1,5 +1,7 @@
 from qiskit import transpile
 from src.pennylane_addon import pennylane_multi_job
+from src.cudaq_addon import cudaq_multi_job
+
 
 def quantum_multi_job(
     param_sets, circ, backend, mode="sampler", shots=1024
@@ -7,6 +9,10 @@ def quantum_multi_job(
     params = list(circ.parameters)
     if mode == "pennylane":
         return pennylane_multi_job(param_sets, circ, backend, shots=shots)
+    elif mode == "cudaq":
+        return cudaq_multi_job(
+            param_sets, circ, backend, shots=shots
+        )
     elif mode == "sampler":
         pubs = [(circ, full_params) for full_params in param_sets]
         job = backend.run(pubs, shots=shots)
